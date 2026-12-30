@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Vitor Box</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#123524;color:#fff;font:18px system-ui,sans-serif;touch-action:none}
+#s{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:16px;background:#123524}
+button{font:700 22px system-ui;padding:14px 36px;border:0;border-radius:40px;background:#ffb627;color:#123524}
+</style>
+</head>
+<body>
+<div id="s"><h1>Vitor Box</h1><p>Deite o celular no VR Box. Para escolher um botão, aponte o dedo ou olhe para ele por 2 segundos.</p><button id="go">Começar</button></div>
+<script type="module">
+import * as T from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const R = new T.WebGLRenderer({ antialias: false });
+document.body.prepend(R.domElement);
+const scene = new T.Scene();
+scene.background = new T.Color('#8fd3e8');
+const cam = new T.PerspectiveCamera(80, 1, 0.05, 200);
+cam.position.y = 1.6;
+scene.add(cam, new T.HemisphereLight('#fff', '#3a5a2a', 2.5));
+const stereo = new T.StereoCamera();
+stereo.eyeSep = 0.064;
+
+const mat = c => new T.MeshLambertMaterial({ color: c });
+function mesh(geo, color, x, y, z, parent) {
+  const m = new T.Mesh(geo, mat(color));
+  m.position.set(x, y, z); parent.add(m); return m;
+}
+
+// cenário da mata
+const world = new T.Group(); scene.add(world);
+mesh(new T.CircleGeometry(25, 40), '#4f8f3a', 0, 0, 0, world).rotation.x = -Math.PI / 2;
+for (let i = 0; i < 16; i++) {
+  const a = i * 2.4, d = 6 + (i * 7) % 18;
+  const x = Math.cos(a) * d, z = Math.sin(a) * d;
+  mesh(new T.CylinderGeometry(.25, .35, 3), '#6b4226', x, 1.5, z, world);
+  mesh(new T.IcosahedronGeometry(1.6, 0), '#2f6b2f', x, 3.6, z, world);
+}
+
+// placas fixas no mundo: não seguem a cabeça
+function sign(text, color, x, y, z, action) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 160;
+  const g = c.getContext('2d');
+  const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
+  const m = new T.Mesh(new T.PlaneGeometry(1.6, .5), new T.MeshBasicMaterial({ map: tex }));
+  m.write = t => {
+    g.fillStyle = color; g.fillRect(0, 0, 512, 160);
+    g.fillStyle = '#fff'; g.font = '700 46px system-ui';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(t, 256, 80); tex.needsUpdate = true;
+  };
+  m.write(text); m.position.set(x, y, z); m.lookAt(0, 1.6, 0);
+  m.action = action; return m;
+}
+const menu = new T.Group(), soon = new T.Group(), hud = new T.Group();
+const gilla = new T.Group(), pong = new T.Group(), clock = new T.Group();
+scene.add(menu, soon, hud, gilla, pong, clock);
+menu.add(sign('Loja', '#2563a8', 0, 1.6, -2.2, () => show(soon)));
+soon.add(
+  sign('Ping Pong', '#c2571a', -1, 1.9, -2.2, startPong),
+  sign('Gilla VR', '#2f6b2f', 1, 1.9, -2.2, () => show(gilla)),
+  sign('Relógio', '#6a3fa0', -1, 1.2, -2.2, openClock),
+  sign('Site Gorilla Tag', '#8a5a00', 0, .55, -2.2, () => { location.href = 'https://www.gorillatagvr.com/'; }),
+  sign('Gorilla Sy 2 (itch.io)', '#3f6b7a', 0, 2.55, -2.2, () => { location.href = 'https://system-studio.itch.io/gorilla-sy-2'; }),
+  sign('Voltar', '#444', 1, 1.2, -2.2, () => show(menu)));
+gilla.add(
+  sign('Servidores fora do ar', '#a32d2d', 0, 2.2, -2.2),
+  sign('Jogar offline', '#2f6b2f', 0, 1.6, -2.2, startGame),
+  sign('Voltar', '#444', 0, 1, -2.2, () => show(soon)));
+const hour = sign('', '#6a3fa0', 0, 1.8, -2.2);
+clock.add(hour, sign('Voltar', '#444', 0, 1.1, -2.2, () => show(soon)));
+function openClock() {
+  hour.write(new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
+  show(clock);
+}
+
+// ping pong
+mesh(new T.BoxGeometry(1.2, .05, 2.6), '#1d6fa5', 0, 1, -2.2, pong);
+mesh(new T.BoxGeometry(1.2, .15, .03), '#ffffff', 0, 1.1, -2.2, pong);
+const rival = mesh(new T.CylinderGeometry(.16, .16, .04, 20), '#222222', 0, 1.5, -3.5, pong);
+rival.rotation.x = Math.PI / 2;
+const puck = mesh(new T.SphereGeometry(.05, 12, 8), '#ffffff', 0, 1.5, -3.4, pong);
+const speed = new T.Vector3();
+let points = 0;
+function serve() {
+  puck.position.set(0, 1.55, -3.4);
+  speed.set((Math.random() - .5) * .3, (Math.random() - .5) * .1, 1.3);
+}
+function startPong() { points = 0; serve(); show(pong); }
+function playPong(dt) {
+  const p = puck.position;
+  p.addScaledVector(speed, dt);
+  if (Math.abs(p.x) > .55) speed.x = -Math.sign(p.x) * Math.abs(speed.x);
+  if (p.y < 1.3 || p.y > 1.8) speed.y = p.y < 1.3 ? Math.abs(speed.y) : -Math.abs(speed.y);
+  rival.position.set(p.x, p.y, -3.5);
+  if (p.z < -3.4) speed.z = Math.abs(speed.z);
+  if (speed.z > 0 && p.z > -.9) {
+    const r = paddle.getWorldPosition(new T.Vector3());
+    if (paddle.visible && Math.hypot(r.x - p.x, r.y - p.y) < .25) {
+      points++; navigator.vibrate?.(40);
+      speed.z = -Math.min(speed.z * 1.05, 2.5);
+      speed.x = (p.x - r.x) * 2; speed.y = (p.y - r.y);
+    } else { points = 0; serve(); }
+  }
+  const text = `Ping Pong: ${points}`;
+  if (text !== info.last) { info.write(text); info.last = text; }
+  down = cam.getWorldDirection(new T.Vector3()).y < -.85 ? down + dt : 0;
+  if (down > 2) { down = 0; show(soon); }
+}
+// goleiro
+const keeper = new T.Group(); scene.add(keeper);
+for (const x of [-1, 1]) mesh(new T.BoxGeometry(.08, 2, .08), '#ffffff', x, 1, -1.2, keeper);
+mesh(new T.BoxGeometry(2.08, .08, .08), '#ffffff', 0, 2.04, -1.2, keeper);
+const soccer = mesh(new T.IcosahedronGeometry(.14, 1), '#f4f4f4', 0, 1.6, -7, keeper);
+const from = new T.Vector3(), to = new T.Vector3();
+let shots = 0, saves = 0, flight = 0;
+function kick() {
+  from.set((Math.random() - .5) * 2, 1.2, -7);
+  to.set((Math.random() - .5) * 1.1, 1.6 + (Math.random() - .5) * .6, -.9);
+  flight = -1;
+}
+function startKeeper() { shots = 0; saves = 0; kick(); show(keeper); }
+function playKeeper(dt) {
+  flight += dt;
+  if (shots < 10) {
+    const t = Math.max(0, flight) / (2 - shots * .08);
+    soccer.position.lerpVectors(from, to, Math.min(t, 1));
+    soccer.rotation.x += dt * 6;
+    if (t >= 1) {
+      const hit = gloves.some(g => {
+        const p = g.getWorldPosition(new T.Vector3());
+        return g.visible && Math.hypot(p.x - to.x, p.y - to.y) < .28;
+      });
+      if (hit) { saves++; navigator.vibrate?.(80); }
+      shots++; kick();
+    }
+  } else if (flight > 4) { show(soon); return; }
+  const text = shots < 10 ? `Defesas ${saves}   Chute ${shots + 1}/10` : `Fim! ${saves} defesas`;
+  if (text !== info.last) { info.write(text); info.last = text; }
+  down = cam.getWorldDirection(new T.Vector3()).y < -.85 ? down + dt : 0;
+  if (down > 2) { down = 0; show(soon); }
+}
+soon.add(sign('Goleiro', '#1f7a4d', 2.7, 1.55, -1.6, startKeeper));
+const info = sign('', '#123524', 0, 2.2, -2.5);
+info.scale.setScalar(.7); cam.add(info); info.position.set(0, .55, -1.6); info.rotation.set(0, 0, 0);
+info.visible = false;
+
+let screenNow;
+const sky = scene.background;
+let camTex;
+function show(g) {
+  world.visible = g === hud;
+  gilla.visible = g === gilla; keeper.visible = g === keeper;
+  if (g !== keeper) gloves.forEach(m => m.visible = false); pong.visible = g === pong; clock.visible = g === clock;
+  if (g !== pong) paddle.visible = false;
+  scene.background = g === hud || !camTex ? sky : camTex;
+  screenNow = g;
+  menu.visible = g === menu; soon.visible = g === soon;
+  info.visible = g === hud || g === pong || g === keeper;
+  info.last = '';
+  if (g !== hud) cam.position.set(0, 1.6, 0);
+}
+
+// robôs que fogem
+const bots = [0, 1, 2, 3].map(() => {
+  const b = new T.Group(); hud.add(b);
+  mesh(new T.BoxGeometry(.6, .7, .4), '#e8e8f0', 0, .7, 0, b);
+  mesh(new T.BoxGeometry(.45, .35, .35), '#e8434f', 0, 1.3, 0, b);
+  mesh(new T.SphereGeometry(.07), '#ffe14d', 0, 1.65, 0, b);
+  return b;
+});
+let time = 0, caught = 0, down = 0;
+function startGame() {
+  time = 90; caught = 0;
+  bots.forEach((b, i) => {
+    b.visible = true;
+    b.position.set(Math.cos(i * 1.6) * 8, 0, Math.sin(i * 1.6) * 8);
+  });
+  show(hud);
+}
+
+// mira no centro da visão
+const dot = mesh(new T.SphereGeometry(.012), '#fff', 0, 0, -1, cam);
+const ray = new T.Raycaster();
+let looked, hold = 0;
+function gaze(dt) {
+  const aim = new T.Vector2();
+  if (finger) {
+    const p = cam.localToWorld(finger.clone()).project(cam);
+    aim.set(p.x, p.y);
+  }
+  ray.setFromCamera(aim, cam);
+  const hit = screenNow === hud || screenNow === pong || screenNow === keeper ? null :
+    ray.intersectObjects(screenNow.children).find(h => h.object.action)?.object;
+  if (hit !== looked) { looked?.scale.setScalar(1); looked = hit; hold = 0; }
+  if (hit) {
+    hold += dt; hit.scale.setScalar(1 + hold * .1);
+    if (hold > 2) { hit.scale.setScalar(1); hold = 0; looked = null; hit.action(); }
+  }
+  dot.scale.setScalar(1 + hold * 2);
+}
+
+// giroscópio (sem ele, arraste o dedo na tela)
+let ori, offset, dragX = 0, dragY = 0;
+addEventListener('pointermove', e => {
+  if (ori) return;
+  dragX += e.movementX * .005;
+  dragY = Math.max(-1.4, Math.min(1.4, dragY + e.movementY * .005));
+});
+const fix = new T.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2);
+const Z = new T.Vector3(0, 0, 1), Y = new T.Vector3(0, 1, 0);
+function look() {
+  if (!ori) { cam.rotation.set(dragY, dragX, 0, 'YXZ'); return; }
+  const r = Math.PI / 180;
+  cam.quaternion.setFromEuler(new T.Euler(ori.beta * r, ori.alpha * r, -ori.gamma * r, 'YXZ'))
+    .multiply(fix)
+    .multiply(new T.Quaternion().setFromAxisAngle(Z, -(screen.orientation?.angle || 0) * r));
+  offset ??= new T.Quaternion().setFromAxisAngle(Y, -new T.Euler().setFromQuaternion(cam.quaternion, 'YXZ').y);
+  cam.quaternion.premultiply(offset);
+}
+
+// mãos
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+let finger = null;
+let detector, lastFrame = -1, lastRead = 0;
+const video = document.createElement('video');
+video.playsInline = video.muted = true;
+const ball = new T.SphereGeometry(.025, 6, 4), skin = mat('#8fe3ff');
+const hands = [0, 1].map(() => {
+  const g = new T.Group(); cam.add(g); g.visible = false;
+  for (let i = 0; i < BONES.length * 3; i++) g.add(new T.Mesh(ball, skin));
+  return g;
+});
+const paddle = new T.Group(); cam.add(paddle); paddle.visible = false;
+mesh(new T.CylinderGeometry(.13, .13, .03, 20), '#d62828', 0, 0, 0, paddle).rotation.x = Math.PI / 2;
+mesh(new T.BoxGeometry(.05, .14, .03), '#b5814a', 0, -.18, 0, paddle);
+const gloves = [0, 1].map(() => {
+  const m = mesh(new T.SphereGeometry(.11, 10, 8), '#ff8c1a', 0, 0, -.9, cam);
+  m.scale.z = .4; m.visible = false; return m;
+});
+const prevY = {}, vel = new T.Vector3();
+function track(now) {
+  if (!detector || video.currentTime === lastFrame || now - lastRead < 80) return;
+  lastRead = now;
+  lastFrame = video.currentTime;
+  const res = detector.detectForVideo(video, now);
+  finger = null;
+  paddle.visible = false;
+  gloves.forEach(m => m.visible = false);
+  hands.forEach((g, n) => {
+    const p = res.landmarks[n];
+    g.visible = !!p && screenNow !== pong && screenNow !== keeper;
+    const side = res.handedness[n]?.[0].categoryName;
+    if (!p) return;
+    const v = p.map(q => new T.Vector3((q.x - .5) * .9, (.5 - q.y) * .7, -.7 - q.z * .5));
+    BONES.forEach(([a, b], j) => {
+      for (let k = 0; k < 3; k++) g.children[j * 3 + k].position.lerpVectors(v[a], v[b], k / 2);
+    });
+    finger = v[8];
+    if (screenNow === keeper) {
+      gloves[n].visible = true;
+      gloves[n].position.set((p[9].x - .5) * 1.6, (.5 - p[9].y) * 1.2, -.9);
+    }
+    if (screenNow === pong) {
+      paddle.visible = true;
+      paddle.position.set((p[9].x - .5) * 1.2, (.5 - p[9].y) * .9, -.9);
+    }
+    const dy = p[0].y - (prevY[side] ?? p[0].y);
+    prevY[side] = p[0].y;
+    // mão descendo rápido = empurrão no chão
+    if (screenNow === hud && dy > .025) {
+      const dir = cam.getWorldDirection(new T.Vector3()).setY(0).normalize();
+      vel.addScaledVector(dir, dy * 30);
+      if (cam.position.y <= 1.61) vel.y = 3;
+    }
+  });
+  if (!res.landmarks.length) for (const k in prevY) delete prevY[k];
+}
+
+function play(dt) {
+  vel.y -= 9 * dt;
+  cam.position.addScaledVector(vel, dt);
+  if (cam.position.y < 1.6) { cam.position.y = 1.6; vel.y = 0; }
+  vel.x *= 1 - 2 * dt; vel.z *= 1 - 2 * dt;
+  if (Math.hypot(cam.position.x, cam.position.z) > 22) { cam.position.x *= .98; cam.position.z *= .98; vel.x = vel.z = 0; }
+  time -= dt;
+  for (const b of bots) {
+    if (!b.visible) continue;
+    const away = b.position.clone().sub(cam.position).setY(0);
+    const d = away.length();
+    if (d < 1) { b.visible = false; caught++; navigator.vibrate?.(100); continue; }
+    if (d < 7) b.position.addScaledVector(away.normalize(), 1.8 * dt);
+    if (b.position.length() > 18) b.position.applyAxisAngle(Y, dt).setLength(18);
+    b.lookAt(cam.position.x, 0, cam.position.z);
+  }
+  const text = `Robôs ${caught}/4   Tempo ${Math.ceil(time)}`;
+  if (text !== info.last) { info.write(text); info.last = text; }
+  // olhar para os pés por 2 segundos volta ao menu
+  down = cam.getWorldDirection(new T.Vector3()).y < -.85 ? down + dt : 0;
+  if (time <= 0 || caught === 4 || down > 2) { down = 0; vel.set(0, 0, 0); show(menu); }
+}
+
+document.getElementById('go').onclick = async () => {
+  const s = document.getElementById('s');
+  try {
+    if (await window.DeviceOrientationEvent?.requestPermission?.() !== 'denied')
+      addEventListener('deviceorientation', e => { if (e.alpha !== null) ori = e; });
+  } catch {}
+  document.documentElement.requestFullscreen?.()
+    .then(() => screen.orientation.lock('landscape')).catch(() => {});
+  s.textContent = 'Carregando…';
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: 320, height: 240 } });
+    await video.play();
+    camTex = new T.VideoTexture(video); camTex.colorSpace = T.SRGBColorSpace;
+    const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const M = await import(base + '/vision_bundle.mjs');
+    detector = await M.HandLandmarker.createFromOptions(await M.FilesetResolver.forVisionTasks(base + '/wasm'), {
+      baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate: 'GPU' },
+      runningMode: 'VIDEO', numHands: 2
+    });
+  } catch (e) {
+    alert('Sem detecção de mão: ' + e.message);
+  }
+  s.remove();
+  show(menu);
+  let before = performance.now();
+  R.setAnimationLoop(now => {
+    const dt = Math.min((now - before) / 1000, .05); before = now;
+    look(); track(now);
+    if (screenNow === hud) play(dt);
+    if (screenNow === pong) playPong(dt);
+    if (screenNow === keeper) playKeeper(dt);
+    scene.updateMatrixWorld();
+    gaze(dt);
+    const w = innerWidth, h = innerHeight;
+    if (R.domElement.width !== w || R.domElement.height !== h) R.setSize(w, h);
+    cam.aspect = w / h; cam.updateProjectionMatrix();
+    stereo.aspect = .5; stereo.update(cam);
+    if (camTex) {
+      const k = (w / 2 / h) / (video.videoWidth / video.videoHeight);
+      camTex.repeat.set(Math.min(k, 1), Math.min(1 / k, 1));
+      camTex.offset.set((1 - camTex.repeat.x) / 2, (1 - camTex.repeat.y) / 2);
+    }
+    R.setScissorTest(true);
+    [stereo.cameraL, stereo.cameraR].forEach((c, i) => {
+      R.setViewport(i * w / 2, 0, w / 2, h); R.setScissor(i * w / 2, 0, w / 2, h);
+      R.render(scene, c);
+    });
+  });
+};
+</script>
+</body>
+</html>
